@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   StyleSheet,
   Text,
@@ -12,6 +11,7 @@ import { AppSettings, GestureType } from '../types';
 import { ThemePalette } from '../theme/colors';
 import { FONTS } from '../theme/fonts';
 import { formatCurrency } from '../utils/format';
+import { ThemedDialogModal, ThemedDialogState } from '../components/ThemedDialogModal';
 import {
   backupToGoogleDrive,
   getSignedInGoogleUser,
@@ -29,6 +29,7 @@ interface SettingsScreenProps {
   onOpenShortcutPopup?: () => void;
   onClearTransactions: () => Promise<void>;
   onRefreshData: () => Promise<void>;
+  onLogout?: () => Promise<void>;
 }
 
 export function SettingsScreen({
@@ -37,12 +38,18 @@ export function SettingsScreen({
   onUpdateSettings,
   onClearTransactions,
   onRefreshData,
+  onLogout,
 }: SettingsScreenProps) {
   const [nameInput, setNameInput] = useState(settings.userName);
   const [budgetInput, setBudgetInput] = useState(String(settings.monthlyBudget));
   const [driveUser, setDriveUser] = useState<GoogleDriveUser | null>(null);
   const [driveBusy, setDriveBusy] = useState(false);
   const [lastBackup, setLastBackup] = useState<string>('');
+  const [dialog, setDialog] = useState<ThemedDialogState>({
+    visible: false,
+    title: '',
+    message: '',
+  });
 
   useEffect(() => {
     getSignedInGoogleUser().then((u) => setDriveUser(u));
@@ -63,24 +70,28 @@ export function SettingsScreen({
       userName: nameInput.trim() || 'Aryan',
       monthlyBudget: parseInt(budgetInput, 10) || 30000,
     });
-    Alert.alert('Saved', 'Your offline preferences have been updated.');
+    setDialog({
+      visible: true,
+      title: 'Saved',
+      message: 'Your offline preferences have been updated.',
+      tone: 'success',
+      confirmLabel: 'OK',
+    });
   };
 
   const handleClear = () => {
-    Alert.alert(
-      'Clear All Transactions?',
-      'This deletes all locally stored transactions on this device.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Clear All',
-          style: 'destructive',
-          onPress: () => {
-            onClearTransactions();
-          },
-        },
-      ]
-    );
+    setDialog({
+      visible: true,
+      title: 'Clear All Transactions?',
+      message: 'This deletes all locally stored transactions on this device.',
+      icon: 'trash-outline',
+      tone: 'danger',
+      cancelLabel: 'Cancel',
+      confirmLabel: 'Clear All',
+      onConfirm: () => {
+        onClearTransactions();
+      },
+    });
   };
 
   return (
@@ -230,52 +241,57 @@ export function SettingsScreen({
                 setDriveUser(user);
                 const existing = await hasExistingDriveBackup();
                 if (existing.exists) {
-                  Alert.alert(
-                    'Existing Backup Found',
-                    `Found a previous backup on ${user.email}. Restore it now?`,
-                    [
-                      {
-                        text: 'Keep Current & Back Up',
-                        onPress: async () => {
-                          setDriveBusy(true);
-                          try {
-                            const res = await backupToGoogleDrive();
-                            setLastBackup(res.modifiedTime);
-                            Alert.alert('Backed Up', `Saved to ${user.email}`);
-                          } catch (e: any) {
-                            Alert.alert('Backup Failed', e?.message || 'Error');
-                          } finally {
-                            setDriveBusy(false);
-                          }
-                        },
-                      },
-                      {
-                        text: 'Restore Backup',
-                        onPress: async () => {
-                          setDriveBusy(true);
-                          try {
-                            const res = await restoreFromGoogleDrive();
-                            await onRefreshData();
-                            Alert.alert(
-                              'Restored',
-                              `Restored ${res.txnCount} transaction(s) from ${user.email}.`
-                            );
-                          } catch (e: any) {
-                            Alert.alert('Restore Failed', e?.message || 'Error');
-                          } finally {
-                            setDriveBusy(false);
-                          }
-                        },
-                      },
-                    ]
-                  );
+                  setDialog({
+                    visible: true,
+                    title: 'Existing Backup Found',
+                    message: `Found a previous backup on ${user.email}. Restore it now?`,
+                    icon: 'cloud-download-outline',
+                    cancelLabel: 'Later',
+                    confirmLabel: 'Restore',
+                    onConfirm: async () => {
+                      setDriveBusy(true);
+                      try {
+                        const res = await restoreFromGoogleDrive();
+                        await onRefreshData();
+                        setDialog({
+                          visible: true,
+                          title: 'Restored',
+                          message: `Restored ${res.txnCount} transaction(s) from ${user.email}.`,
+                          tone: 'success',
+                          confirmLabel: 'Continue',
+                        });
+                      } catch (e: any) {
+                        setDialog({
+                          visible: true,
+                          title: 'Restore Failed',
+                          message: e?.message || 'Error',
+                          tone: 'danger',
+                          confirmLabel: 'OK',
+                        });
+                      } finally {
+                        setDriveBusy(false);
+                      }
+                    },
+                  });
                 } else {
                   const res = await backupToGoogleDrive();
                   setLastBackup(res.modifiedTime);
-                  Alert.alert('Connected & Backed Up', `Saved to ${user.email}`);
+                  setDialog({
+                    visible: true,
+                    title: 'Connected & Backed Up',
+                    message: `Saved to ${user.email}`,
+                    tone: 'success',
+                    confirmLabel: 'OK',
+                  });
                 }
               } catch (err: any) {
-                Alert.alert('Google Drive', err?.message || 'Sign-in failed.');
+                setDialog({
+                  visible: true,
+                  title: 'Google Drive',
+                  message: err?.message || 'Sign-in failed.',
+                  tone: 'danger',
+                  confirmLabel: 'OK',
+                });
               } finally {
                 setDriveBusy(false);
               }
@@ -295,9 +311,21 @@ export function SettingsScreen({
                 try {
                   const res = await backupToGoogleDrive();
                   setLastBackup(res.modifiedTime);
-                  Alert.alert('Backup Complete', 'All data saved to Google Drive.');
+                  setDialog({
+                    visible: true,
+                    title: 'Backup Complete',
+                    message: 'All data saved to Google Drive.',
+                    tone: 'success',
+                    confirmLabel: 'OK',
+                  });
                 } catch (err: any) {
-                  Alert.alert('Backup Failed', err?.message || 'Check internet connection.');
+                  setDialog({
+                    visible: true,
+                    title: 'Backup Failed',
+                    message: err?.message || 'Check internet connection.',
+                    tone: 'danger',
+                    confirmLabel: 'OK',
+                  });
                 } finally {
                   setDriveBusy(false);
                 }
@@ -315,34 +343,39 @@ export function SettingsScreen({
             <Pressable
               disabled={driveBusy}
               onPress={() => {
-                Alert.alert(
-                  'Restore from Google Drive?',
-                  'This will replace your current local data with your latest Google Drive backup.',
-                  [
-                    { text: 'Cancel', style: 'cancel' },
-                    {
-                      text: 'Restore',
-                      onPress: async () => {
-                        setDriveBusy(true);
-                        try {
-                          const res = await restoreFromGoogleDrive();
-                          await onRefreshData();
-                          Alert.alert(
-                            'Restored',
-                            `Restored ${res.txnCount} transaction(s) from Google Drive.`
-                          );
-                        } catch (err: any) {
-                          Alert.alert(
-                            'Restore Failed',
-                            err?.message || 'Could not restore backup.'
-                          );
-                        } finally {
-                          setDriveBusy(false);
-                        }
-                      },
-                    },
-                  ]
-                );
+                setDialog({
+                  visible: true,
+                  title: 'Restore from Google Drive?',
+                  message:
+                    'This will replace your current local data with your latest Google Drive backup.',
+                  icon: 'cloud-download-outline',
+                  cancelLabel: 'Cancel',
+                  confirmLabel: 'Restore',
+                  onConfirm: async () => {
+                    setDriveBusy(true);
+                    try {
+                      const res = await restoreFromGoogleDrive();
+                      await onRefreshData();
+                      setDialog({
+                        visible: true,
+                        title: 'Restored',
+                        message: `Restored ${res.txnCount} transaction(s) from Google Drive.`,
+                        tone: 'success',
+                        confirmLabel: 'Continue',
+                      });
+                    } catch (err: any) {
+                      setDialog({
+                        visible: true,
+                        title: 'Restore Failed',
+                        message: err?.message || 'Could not restore backup.',
+                        tone: 'danger',
+                        confirmLabel: 'OK',
+                      });
+                    } finally {
+                      setDriveBusy(false);
+                    }
+                  },
+                });
               }}
               style={[
                 styles.gestureChip,
@@ -402,7 +435,40 @@ export function SettingsScreen({
             Clear All Transactions
           </Text>
         </Pressable>
+
+        {onLogout && (
+          <Pressable
+            onPress={() => {
+              setDialog({
+                visible: true,
+                title: 'Log Out of Tracker?',
+                message:
+                  'Signs out of Google Drive and returns to the Login screen. Your local data stays safe on this device.',
+                icon: 'log-out-outline',
+                tone: 'danger',
+                cancelLabel: 'Cancel',
+                confirmLabel: 'Log Out',
+                onConfirm: () => {
+                  onLogout();
+                },
+              });
+            }}
+            style={[
+              styles.dangerBtn,
+              { backgroundColor: theme.bgSubtle, borderColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.dangerText, { color: theme.textPrimary }]}>
+              Log Out
+            </Text>
+          </Pressable>
+        )}
       </View>
+      <ThemedDialogModal
+        theme={theme}
+        dialog={dialog}
+        onClose={() => setDialog((d) => ({ ...d, visible: false }))}
+      />
     </View>
   );
 }
@@ -435,6 +501,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 16,
     gap: 12,
+    overflow: 'hidden',
   },
   sectionTitle: { fontSize: 14, fontFamily: FONTS.extraBold },
   field: { gap: 5 },
